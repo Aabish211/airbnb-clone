@@ -1,0 +1,90 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    color: #222222;
+    background-color: #ffffff;
+  }
+}
+
+/* React DatePicker refined styling */
+.react-datepicker-wrapper {
+  width: 100%;
+}
+
+.react-datepicker {
+  font-family: 'Plus Jakarta Sans', system-ui, sans-serif !important;
+  border: 1px solid #e5e5e5 !important;
+  border-radius: 16px !important;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12) !important;
+  overflow: hidden;
+}
+
+.react-datepicker__header {
+  background-color: #ffffff !important;
+  border-bottom: 1px solid #f0f0f0 !important;
+  padding-top: 12px !important;
+}
+
+.react-datepicker__day--selected,
+.react-datepicker__day--in-range,
+.react-datepicker__day--in-selecting-range {
+  background-color: #ff385c !important;
+  color: #ffffff !important;
+  border-radius: 9999px !important;
+}
+
+.react-datepicker__day--keyboard-selected {
+  background-color: #fff0f3 !important;
+  color: #ff385c !important;
+  border-radius: 9999px !important;
+}
+
+.react-datepicker__day:hover {
+  border-radius: 9999px !important;
+}
+
+/* Leaflet map custom price pill markers */
+.price-marker-icon {
+  background: transparent;
+  border: none;
+}
+
+.price-marker-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #ffffff;
+  color: #171717;
+  font-weight: 700;
+  font-size: 13px;
+  padding: 5px 10px;
+  border-radius: 9999px;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.16);
+  white-space: nowrap;
+  transition: transform 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.price-marker-pill:hover,
+.price-marker-pill.active {
+  background: #171717;
+  color: #ffffff;
+  transform: scale(1.08);
+}
+
+/* Hide horizontal scrollbar on category bar while preserving scroll */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
