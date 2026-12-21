@@ -1,6 +1,12 @@
 import axios from 'axios';
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
+const envApiUrl = (import.meta.env.VITE_API_URL || '').trim();
+if (import.meta.env.PROD && !envApiUrl) {
+  throw new Error(
+    'Missing required VITE_API_URL configuration in production build.'
+  );
+}
+const API_BASE_URL = envApiUrl || '/api';
 
 export const AUTH_UNAUTHORIZED_EVENT = 'stayscape:unauthorized';
 

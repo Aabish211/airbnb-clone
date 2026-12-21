@@ -825,24 +825,130 @@ describe('StayScape API Integration Tests', () => {
       .catch(() => {});
   });
 
-  it('Uploads: accepts image upload via local fallback and serves static file', async () => {
+  it('Uploads: accepts single and multiple images and enforces Multer validation/auth', async () => {
     const png1x1 = Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
       'base64'
     );
+    const createdFiles = [];
+    const trackFiles = (res) => {
+      for (const img of res.body?.images || []) {
+        if (img?.publicId) createdFiles.push(img.publicId);
+      }
+    };
 
-    const uploadRes = await request(app)
-      .post('/api/uploads/images')
-      .set('Authorization', `Bearer ${hostToken}`)
-      .attach('images', png1x1, { filename: 'test.png', contentType: 'image/png' });
+    try {
+      // 1. Single-image upload via local fallback + static serving check
+      const singleRes = await request(app)
+        .post('/api/uploads/images')
+        .set('Authorization', `Bearer ${hostToken}`)
+        .attach('images', png1x1, { filename: 'test.png', contentType: 'image/png' });
+      trackFiles(singleRes);
+      assert.equal(singleRes.status, 201);
+      assert.equal(singleRes.body.provider, 'local');
+      assert.equal(singleRes.body.images.length, 1);
+      assert.ok(singleRes.body.images[0].url.includes('/uploads/'));
 
-    assert.equal(uploadRes.status, 201);
-    assert.equal(uploadRes.body.provider, 'local');
-    assert.equal(uploadRes.body.images.length, 1);
-    assert.ok(uploadRes.body.images[0].url.includes('/uploads/'));
+      const staticRes = await request(app).get(
+        `/uploads/${singleRes.body.images[0].publicId}`
+      );
+      assert.equal(staticRes.status, 200);
 
-    const filename = uploadRes.body.images[0].publicId;
-    await fs.unlink(path.resolve(__dirname, '../uploads', filename)).catch(() => {});
+      // 2. Multiple-image upload (within 8-file limit)
+      const multiRes = await request(app)
+        .post('/api/uploads/images?scope=listings')
+        .set('Authorization', `Bearer ${hostToken}`)
+        .attach('images', png1x1, { filename: 'one.png', contentType: 'image/png' })
+        .attach('images', png1x1, { filename: 'two.jpg', contentType: 'image/jpeg' })
+        .attach('images', png1x1, { filename: 'three.webp', contentType: 'image/webp' });
+      trackFiles(multiRes);
+      assert.equal(multiRes.status, 201);
+      assert.equal(multiRes.body.images.length, 3);
+      assert.ok(multiRes.body.images[0].publicId.endsWith('.png'));
+      assert.ok(multiRes.body.images[1].publicId.endsWith('.jpg'));
+      assert.ok(multiRes.body.images[2].publicId.endsWith('.webp'));
+
+      // 3. Unsupported MIME type -> 400
+      const badMimeRes = await request(app)
+        .post('/api/uploads/images')
+        .set('Authorization', `Bearer ${hostToken}`)
+        .attach('images', Buffer.from('not an image'), {
+          filename: 'note.txt',
+          contentType: 'text/plain',
+        });
+      trackFiles(badMimeRes);
+      assert.equal(badMimeRes.status, 400);
+      assert.equal(badMimeRes.body.success, false);
+      assert.match(badMimeRes.body.message, /JPEG, PNG, WebP, and AVIF/i);
+
+      // 4. File exceeding 5 MB -> 400
+      const oversizedBuffer = Buffer.alloc(5 * 1024 * 1024 + 1, 0);
+      const bigFileRes = await request(app)
+        .post('/api/uploads/images')
+        .set('Authorization', `Bearer ${hostToken}`)
+        .attach('images', oversizedBuffer, {
+          filename: 'huge.png',
+          contentType: 'image/png',
+        });
+      trackFiles(bigFileRes);
+      assert.equal(bigFileRes.status, 400);
+      assert.equal(bigFileRes.body.success, false);
+      assert.match(bigFileRes.body.message, /5MB size limit/i);
+
+      // 5. More than 8 files -> 400
+      let tooManyReq = request(app)
+        .post('/api/uploads/images')
+        .set('Authorization', `Bearer ${hostToken}`);
+      for (let i = 0; i < 9; i += 1) {
+        tooManyReq = tooManyReq.attach('images', png1x1, {
+          filename: `img-${i}.png`,
+          contentType: 'image/png',
+        });
+      }
+      const tooManyRes = await tooManyReq;
+      trackFiles(tooManyRes);
+      assert.equal(tooManyRes.status, 400);
+      assert.equal(tooManyRes.body.success, false);
+
+      // 6. Unexpected multipart field name -> 400
+      const wrongFieldRes = await request(app)
+        .post('/api/uploads/images')
+        .set('Authorization', `Bearer ${hostToken}`)
+        .attach('avatar', png1x1, {
+          filename: 'wrong-field.png',
+          contentType: 'image/png',
+        });
+      trackFiles(wrongFieldRes);
+      assert.equal(wrongFieldRes.status, 400);
+      assert.equal(wrongFieldRes.body.success, false);
+
+      // 7. Empty upload (multipart request with no files) -> 400
+      const emptyRes = await request(app)
+        .post('/api/uploads/images')
+        .set('Authorization', `Bearer ${hostToken}`)
+        .field('scope', 'listings');
+      trackFiles(emptyRes);
+      assert.equal(emptyRes.status, 400);
+      assert.equal(emptyRes.body.success, false);
+      assert.match(emptyRes.body.message, /at least one image/i);
+
+      // 8. Unauthenticated upload -> 401
+      const unauthRes = await request(app)
+        .post('/api/uploads/images')
+        .attach('images', png1x1, {
+          filename: 'unauth.png',
+          contentType: 'image/png',
+        });
+      trackFiles(unauthRes);
+      assert.equal(unauthRes.status, 401);
+      assert.equal(unauthRes.body.success, false);
+    } finally {
+      await Promise.all(
+        createdFiles.map((filename) =>
+          fs.unlink(path.resolve(__dirname, '../uploads', filename)).catch(() => {})
+        )
+      );
+    }
   });
 
   it('Seed & Meta: populates 10 listings and returns popular destinations', async () => {

@@ -3,7 +3,11 @@ import dotenv from 'dotenv';
 dotenv.config();
 
 const parseOrigins = (value) => {
-  if (!value) return ['http://localhost:5173'];
+  if (!value) {
+    return process.env.NODE_ENV === 'production'
+      ? []
+      : ['http://localhost:5173'];
+  }
   return value
     .split(',')
     .map((origin) => origin.trim())
@@ -43,6 +47,19 @@ export const validateEnv = () => {
     }
     if (!process.env.MONGO_URI) {
       throw new Error('MONGO_URI must be configured in production.');
+    }
+    const origins = parseOrigins(process.env.CLIENT_URL);
+    if (!process.env.CLIENT_URL || origins.length === 0) {
+      throw new Error('CLIENT_URL must be configured with allowed origin(s) in production.');
+    }
+    if (origins.includes('*')) {
+      throw new Error('CLIENT_URL cannot contain wildcard "*" in production.');
+    }
+    const onlyLocalhost = origins.every((origin) =>
+      /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)
+    );
+    if (onlyLocalhost) {
+      throw new Error('CLIENT_URL cannot allow only localhost origins in production.');
     }
   }
 };

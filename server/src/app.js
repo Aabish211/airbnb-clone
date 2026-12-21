@@ -9,6 +9,7 @@ import { fileURLToPath } from 'url';
 import { getDbStatus } from './config/db.js';
 import { env } from './config/env.js';
 import { errorHandler, notFound } from './middleware/errorMiddleware.js';
+import { ApiError } from './utils/ApiError.js';
 import authRoutes from './routes/authRoutes.js';
 import bookingRoutes from './routes/bookingRoutes.js';
 import listingRoutes from './routes/listingRoutes.js';
@@ -36,12 +37,12 @@ export const createApp = () => {
       origin: (origin, callback) => {
         if (!origin) return callback(null, true);
         if (
-          env.clientOrigins.includes('*') ||
+          (env.nodeEnv !== 'production' && env.clientOrigins.includes('*')) ||
           env.clientOrigins.includes(origin)
         ) {
           return callback(null, true);
         }
-        return callback(new Error(`CORS policy blocked origin: ${origin}`));
+        return callback(new ApiError(403, `CORS policy blocked origin: ${origin}`));
       },
       credentials: true,
     })

@@ -110,7 +110,7 @@ export const withListingBookingLock = async (listingId, fn) => {
         ],
       },
       { $set: { bookingLockUntil: lockTokenTime } },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (acquired) break;

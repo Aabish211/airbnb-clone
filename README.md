@@ -7,9 +7,9 @@
 StayScape is a full-stack accommodation booking platform where travelers can search, filter, inspect on an interactive map, book stays with real-time conflict protection, complete a simulated demo checkout, and publish photo-backed reviews. Property hosts can manage listings, upload photos, approve booking requests, and monitor revenue from a dedicated Host Studio.
 
 ## 2. Tech stack
-- **Frontend (`client/`):** React `18.3.1`, Vite `7.x`, Tailwind CSS `3.4.16`, React Router DOM `6.28.0`, Axios `1.7.9`, Lucide React `0.469.0`, React DatePicker `7.5.0`, Leaflet `1.9.4` + React Leaflet `4.2.1` (CARTO Voyager raster tiles)
-- **Backend (`server/`):** Node.js (`>=18`), Express `4.21.2`, Mongoose `8.9.5`, JSON Web Tokens (`jsonwebtoken` `9.0.2`), `bcryptjs` `2.4.3`, `multer` `1.4.5-lts.1`, Cloudinary `2.5.1` (configurable), Helmet `8.0.0`, CORS `2.8.5`, Express Rate Limit `7.5.0`
-- **Database & Testing:** MongoDB (MongoDB Atlas / local `mongod`, with `mongodb-memory-server` `10.x` for isolated tests and optional dev mode), Node.js test runner (`node --test`) + Supertest `7.0.0`, ESLint `9.x`
+- **Frontend (`client/`):** React `18.3.1`, Vite `7.3.8`, Tailwind CSS `3.4.19`, React Router DOM `7.18.8`, Axios `1.22.0`, Lucide React `0.469.0`, React DatePicker `7.6.0`, Leaflet `1.9.4` + React Leaflet `4.2.1` (CARTO Voyager raster tiles)
+- **Backend (`server/`):** Node.js (`>=20.19.0`), Express `4.22.3`, Mongoose `9.13.6` (`mongodb` `7.9.1`), JSON Web Tokens (`jsonwebtoken` `9.0.3`), `bcryptjs` `2.4.3`, Multer `2.5.0`, Cloudinary `2.12.0` (configurable), Helmet `8.3.1`, CORS `2.8.6`, Express Rate Limit `7.5.1`
+- **Database & Testing:** MongoDB (MongoDB Atlas / local `mongod`, with `mongodb-memory-server` `12.1.0` for isolated tests and optional dev mode), Node.js test runner (`node --test`) + Supertest `7.3.2`, ESLint `9.39.5`
 
 ## 3. Features
 - [x] JWT authentication & role-based access control (`guest`, `host`, `admin`) with `bcryptjs` password hashing and persistent sessions
@@ -42,7 +42,7 @@ StayScape is a full-stack accommodation booking platform where travelers can sea
 ## 5. Getting started
 
 ### Prerequisites
-- Node.js `>= 18.0.0`
+- Node.js `>= 20.19.0` and npm (enforced by `server/package.json` for Mongoose 9 / MongoDB 7 and `client/package.json` `>= 20.0.0` for React Router DOM 7)
 - MongoDB Atlas connection URI (or local MongoDB; for zero-install local evaluation you can set `USE_MEMORY_DB=true` in `server/.env`)
 
 ### 1. Clone and install dependencies
@@ -51,10 +51,10 @@ git clone <your-github-repo-url>
 cd airbnb-clone
 
 cd server
-npm install
+npm ci
 
 cd ../client
-npm install
+npm ci
 ```
 
 ### 2. Configure MongoDB Atlas (Persistent Database)
@@ -112,7 +112,7 @@ npm run dev
 | `USE_MEMORY_DB` | Set to `true` only for local dev without a MongoDB daemon (ignored in production) |
 | `JWT_SECRET` | Secret key used to sign and verify JWT tokens (required in production) |
 | `JWT_EXPIRES_IN` | Token expiration duration (e.g. `7d`) |
-| `CLIENT_URL` | Allowed frontend origin(s) for CORS (comma-separated) |
+| `CLIENT_URL` | Allowed frontend origin(s) for CORS, comma-separated (required in production; wildcard `*` and localhost-only origins are blocked) |
 | `CLOUDINARY_CLOUD_NAME` | Optional Cloudinary cloud name for image uploads |
 | `CLOUDINARY_API_KEY` | Optional Cloudinary API key |
 | `CLOUDINARY_API_SECRET` | Optional Cloudinary API secret |
@@ -120,10 +120,37 @@ npm run dev
 ### Client (`client/.env.example`)
 | Name | What it is |
 | --- | --- |
-| `VITE_API_URL` | Base URL of the Express API (e.g. `http://localhost:5000/api`) |
-| `VITE_CARTO_API_KEY` | CARTO Basemaps API key for Leaflet Voyager raster tiles |
+| `VITE_API_URL` | Base URL of the Express API ending in `/api` (required for production builds; defaults to `/api` Vite proxy in local dev) |
+| `VITE_CARTO_API_KEY` | Public browser CARTO Basemaps API key for Leaflet Voyager raster tiles |
 
-## 7. API reference
+## 7. Deployment (Render & Vercel)
+
+### Backend on Render (`render.yaml`)
+- **Root Directory:** `server`
+- **Build Command:** `npm ci`
+- **Start Command:** `npm start`
+- **Health Check Path:** `/api/health`
+- **Required Environment Variables:**
+  - `NODE_ENV=production`
+  - `JWT_SECRET` (random string of at least 16 characters; auto-generated when using `render.yaml` `generateValue: true`)
+  - `MONGO_URI` (MongoDB Atlas SRV URI with Network Access enabled for Render)
+  - `CLIENT_URL` (exact deployed Vercel origin, e.g. `https://your-app.vercel.app`)
+- **Optional Cloudinary Variables:** `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`. When set, uploaded images persist in Cloudinary; if omitted, StayScape falls back to local `server/uploads/` disk storage, which is ephemeral on Render across restarts and redeploys.
+- **Configured Defaults in `render.yaml`:** `PORT=10000`, `JWT_EXPIRES_IN=7d`.
+
+### Frontend on Vercel (`client/vercel.json`)
+- **Root Directory:** `client`
+- **Build Command:** `npm run build`
+- **Output Directory:** `dist`
+- **Required Environment Variables:**
+  - `VITE_API_URL` pointing to your deployed Render API base URL ending in `/api` (e.g. `https://stayscape-airbnb-api.onrender.com/api`). Production builds (`npm run build`) require `VITE_API_URL` and fail cleanly if it is missing.
+  - `VITE_CARTO_API_KEY` for Leaflet CARTO Voyager basemap tiles (restrict this public browser key by HTTP referrer/domain in CARTO).
+- **SPA Routing & Security Headers:** `client/vercel.json` excludes `/api` paths from the React Router SPA fallback rewrite and configures `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, and `X-Frame-Options: DENY`.
+
+### Pairing `CLIENT_URL` (Render) with the Vercel Origin
+`CLIENT_URL` on Render must include the exact `https://` origin of your deployed Vercel frontend (no trailing slash, e.g. `https://stayscape.vercel.app`; comma-separate multiple origins if needed). Backend CORS checks incoming `Origin` headers against `CLIENT_URL` and rejects unmatched origins with HTTP `403`, while production startup validation rejects missing `CLIENT_URL`, wildcard `*`, and localhost-only values.
+
+## 8. API reference
 Full Postman collection: [`server/postman_collection.json`](server/postman_collection.json)
 
 | Method | Route | Auth | Description |
@@ -163,7 +190,7 @@ Full Postman collection: [`server/postman_collection.json`](server/postman_colle
 | `DELETE` | `/api/reviews/:id` | Owner/Admin | Delete a review and recalculate listing rating |
 | `POST` | `/api/uploads/images` | Yes | Upload up to 8 images (Cloudinary or local fallback) |
 
-## 8. Tests
+## 9. Tests
 ```bash
 # Run backend API integration tests (uses isolated in-memory MongoDB)
 cd server
@@ -173,12 +200,12 @@ npm test
 cd server && npm run lint
 cd client && npm run lint
 
-# Verify client production build
+# Verify client production build (set VITE_API_URL when running in CI/without client/.env)
 cd client
 npm run build
 ```
 
-## 9. Known limitations
+## 10. Known limitations
 - **Simulated Payments Only:** Checkout (`POST /api/payments/mock` and `/checkout/:bookingId`) is strictly a demo/simulation and does not integrate Stripe, Razorpay, or real banking APIs.
 - **Basemap API Key:** Leaflet CARTO Voyager tiles require a valid `VITE_CARTO_API_KEY` in `client/.env` to render without CARTO watermarks.
 - **Image Storage Fallback:** If Cloudinary credentials are omitted, uploaded listing and review images are stored on local disk under `server/uploads/` (ephemeral on free-tier cloud hosts unless Cloudinary is configured).
