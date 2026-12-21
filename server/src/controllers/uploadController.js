@@ -45,7 +45,7 @@ const saveLocally = async (file, req) => {
   const safeName = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}${ext}`;
   const fullPath = path.join(UPLOADS_DIR, safeName);
   await fs.writeFile(fullPath, file.buffer);
-  const protocol = req.headers['x-forwarded-proto'] || req.protocol;
+  const protocol = req.protocol;
   const host = req.get('host');
   return {
     url: `${protocol}://${host}/uploads/${safeName}`,
