@@ -62,4 +62,18 @@ export const validateEnv = () => {
       throw new Error('CLIENT_URL cannot allow only localhost origins in production.');
     }
   }
+
+  if (process.env.VERCEL === '1') {
+    const missingCloudinaryVars = [
+      'CLOUDINARY_CLOUD_NAME',
+      'CLOUDINARY_API_KEY',
+      'CLOUDINARY_API_SECRET',
+    ].filter((key) => !String(process.env[key] || '').trim());
+
+    if (missingCloudinaryVars.length > 0) {
+      throw new Error(
+        `Missing required Cloudinary configuration on Vercel: ${missingCloudinaryVars.join(', ')}.`
+      );
+    }
+  }
 };
