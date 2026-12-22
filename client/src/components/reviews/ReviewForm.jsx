@@ -11,7 +11,7 @@ const ALLOWED_IMAGE_TYPES = [
   'image/webp',
   'image/avif',
 ];
-const MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024;
+const MAX_IMAGE_SIZE_BYTES = 4 * 1024 * 1024;
 const MAX_REVIEW_IMAGES = 6;
 
 export const ReviewForm = ({
@@ -56,15 +56,18 @@ export const ReviewForm = ({
         return;
       }
       if (file.size > MAX_IMAGE_SIZE_BYTES) {
-        setError('Each uploaded photo must be 5 MB or smaller.');
+        setError('Each uploaded photo must be 4 MB or smaller.');
         return;
       }
     }
 
     setUploading(true);
     try {
-      const data = await uploadService.uploadImages(files, 'reviews');
-      setImages((prev) => [...prev, ...(data.images || [])]);
+      await uploadService.uploadImages(files, 'reviews', {
+        onImageUploaded: (uploadedBatch) => {
+          setImages((prev) => [...prev, ...uploadedBatch]);
+        },
+      });
     } catch (err) {
       setError(getErrorMessage(err, 'Failed to upload review photos.'));
     } finally {
@@ -212,7 +215,7 @@ export const ReviewForm = ({
               Add Photos (Optional)
             </p>
             <p className="text-[11px] text-neutral-500">
-              Up to {MAX_REVIEW_IMAGES} photos • JPEG, PNG, WebP, or AVIF (max 5 MB each)
+              Up to {MAX_REVIEW_IMAGES} photos • JPEG, PNG, WebP, or AVIF (max 4 MB each)
             </p>
           </div>
 
