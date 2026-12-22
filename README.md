@@ -1,7 +1,10 @@
 # StayScape — Full-Stack Airbnb Clone
 
 **Student:** AABISH (SapphireIQ Internship) | **Domain:** Full Stack
-**Live link:** Pending deployment — dual-Vercel frontend/backend (`client/vercel.json`, `server/vercel.json`, `server/api/index.js`) and alternative Render (`render.yaml`) configurations included; tested locally
+- **Live Website:** https://stayscape-frontend-psi.vercel.app
+- **Frontend Deployment:** Vercel
+- **Backend API:** https://airbnb-clone-lilac-seven.vercel.app
+- **GitHub Repository:** https://github.com/Aabish211/airbnb-clone
 
 ## 1. Overview
 StayScape is a full-stack accommodation booking platform where travelers can search, filter, inspect on an interactive map, book stays with real-time conflict protection, complete a simulated demo checkout, and publish photo-backed reviews. Property hosts can manage listings, upload photos, approve booking requests, and monitor revenue from a dedicated Host Studio.
@@ -47,7 +50,7 @@ StayScape is a full-stack accommodation booking platform where travelers can sea
 
 ### 1. Clone and install dependencies
 ```bash
-git clone <your-github-repo-url>
+git clone https://github.com/Aabish211/airbnb-clone.git
 cd airbnb-clone
 
 cd server
@@ -126,6 +129,11 @@ npm run dev
 ## 7. Deployment (Dual-Vercel Architecture)
 
 StayScape deploys as **two separate Vercel projects** from the same GitHub repository (`server/` for the Express serverless API and `client/` for the React + Vite frontend), backed by **MongoDB Atlas** and **Cloudinary**.
+
+### Live Deployment URLs
+- **Frontend URL:** https://stayscape-frontend-psi.vercel.app
+- **Backend API URL:** https://airbnb-clone-lilac-seven.vercel.app
+- **Backend Health Check URL:** https://airbnb-clone-lilac-seven.vercel.app/api/health
 
 ### 1. Backend on Vercel (`server/vercel.json` & `server/api/index.js`)
 - **Root Directory:** `server`
@@ -226,4 +234,3 @@ npm run build
 - **Basemap API Key:** Leaflet CARTO Voyager tiles require a valid `VITE_CARTO_API_KEY` in `client/.env` to render without CARTO watermarks.
 - **Image Storage Fallback & Upload Limits:** Image uploads enforce `4 MB` per file (`4.4 MB` per-request streaming cap) for Vercel compatibility. On Vercel (`VERCEL=1`), Cloudinary is mandatory and local `/uploads` disk fallback is disabled; outside Vercel, omitted Cloudinary credentials fall back to local disk under `server/uploads/`.
 - **Per-Instance Rate Limiting:** Built-in API rate limiters (`express-rate-limit`) exclude `/api/health` and apply stricter thresholds on `login` (`15`), `register` (`10`), `uploads` (`60`), and `payments/mock` (`20`), but use the default in-memory `MemoryStore`, which tracks counters per Node process and is not shared across separate Vercel serverless instances or preserved across cold starts; a shared external store (e.g., Redis/Upstash) is required for strict distributed enforcement in production.
-- **Deployment Pending:** Dual-Vercel deployment configuration is verified locally; live Vercel deployment and post-deploy live smoke tests are the remaining portal steps.
