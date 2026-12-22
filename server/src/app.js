@@ -1,7 +1,6 @@
 import compression from 'compression';
 import cors from 'cors';
 import express from 'express';
-import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
 import morgan from 'morgan';
 import path from 'path';
@@ -9,6 +8,7 @@ import { fileURLToPath } from 'url';
 import { getDbStatus } from './config/db.js';
 import { env } from './config/env.js';
 import { errorHandler, notFound } from './middleware/errorMiddleware.js';
+import { createRateLimiters } from './middleware/rateLimitMiddleware.js';
 import { ApiError } from './utils/ApiError.js';
 import authRoutes from './routes/authRoutes.js';
 import bookingRoutes from './routes/bookingRoutes.js';
@@ -21,7 +21,7 @@ import userRoutes from './routes/userRoutes.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-export const createApp = () => {
+export const createApp = ({ rateLimits } = {}) => {
   const app = express();
 
   app.set('trust proxy', 1);
@@ -56,21 +56,6 @@ export const createApp = () => {
     app.use(morgan('dev'));
   }
 
-  const apiLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: env.nodeEnv === 'test' ? 1000 : 300,
-    standardHeaders: true,
-    legacyHeaders: false,
-    message: {
-      success: false,
-      message: 'Too many requests from this IP, please try again later.',
-    },
-  });
-
-  app.use('/api', apiLimiter);
-
-  app.use('/uploads', express.static(path.resolve(__dirname, '../uploads')));
-
   app.get('/api/health', (_req, res) => {
     const database = getDbStatus();
     const isHealthy = database === 'connected';
@@ -83,6 +68,25 @@ export const createApp = () => {
       timestamp: new Date().toISOString(),
     });
   });
+
+  const {
+    apiLimiter,
+    loginLimiter,
+    registerLimiter,
+    uploadLimiter,
+    paymentLimiter,
+  } = createRateLimiters(rateLimits);
+
+  app.use('/api', apiLimiter);
+
+  app.post('/api/auth/login', loginLimiter);
+  app.post('/api/auth/register', registerLimiter);
+  app.post('/api/uploads/images', uploadLimiter);
+  app.post('/api/payments/mock', paymentLimiter);
+
+  if (process.env.VERCEL !== '1') {
+    app.use('/uploads', express.static(path.resolve(__dirname, '../uploads')));
+  }
 
   app.use('/api/auth', authRoutes);
   app.use('/api/users', userRoutes);
