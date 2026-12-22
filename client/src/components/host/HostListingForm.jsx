@@ -11,7 +11,7 @@ const ALLOWED_IMAGE_TYPES = [
   'image/webp',
   'image/avif',
 ];
-const MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024;
+const MAX_IMAGE_SIZE_BYTES = 4 * 1024 * 1024;
 const MAX_LISTING_IMAGES = 8;
 
 const isValidImageUrl = (rawUrl) => {
@@ -90,18 +90,21 @@ export const HostListingForm = ({
         return;
       }
       if (file.size > MAX_IMAGE_SIZE_BYTES) {
-        setError('Each uploaded image must be 5 MB or smaller.');
+        setError('Each uploaded image must be 4 MB or smaller.');
         return;
       }
     }
 
     setUploading(true);
     try {
-      const data = await uploadService.uploadImages(files);
-      setForm((prev) => ({
-        ...prev,
-        images: [...prev.images, ...data.images],
-      }));
+      await uploadService.uploadImages(files, 'listings', {
+        onImageUploaded: (uploadedBatch) => {
+          setForm((prev) => ({
+            ...prev,
+            images: [...prev.images, ...uploadedBatch],
+          }));
+        },
+      });
     } catch (err) {
       setError(getErrorMessage(err, 'Failed to upload images.'));
     } finally {
@@ -410,9 +413,14 @@ export const HostListingForm = ({
       {/* Images Upload + URL Input */}
       <div className="space-y-3 rounded-2xl border border-neutral-200 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs font-bold uppercase tracking-wider text-neutral-600">
-            Property Photos *
-          </span>
+          <div>
+            <span className="text-xs font-bold uppercase tracking-wider text-neutral-600">
+              Property Photos *
+            </span>
+            <p className="text-[11px] text-neutral-500">
+              Up to {MAX_LISTING_IMAGES} photos • JPEG, PNG, WebP, or AVIF (max 4 MB each)
+            </p>
+          </div>
           <label
             className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-neutral-900 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-neutral-800 ${
               uploading || form.images.length >= MAX_LISTING_IMAGES

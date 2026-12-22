@@ -71,4 +71,47 @@ describe('Database Configuration & Failure Handling', () => {
       else process.env.MONGO_URI = prevUri;
     }
   });
+
+  it('validateEnv requires Cloudinary variables when VERCEL=1 and keeps them optional otherwise', () => {
+    const keys = [
+      'NODE_ENV',
+      'VERCEL',
+      'JWT_SECRET',
+      'MONGO_URI',
+      'CLIENT_URL',
+      'CLOUDINARY_CLOUD_NAME',
+      'CLOUDINARY_API_KEY',
+      'CLOUDINARY_API_SECRET',
+    ];
+    const prev = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+
+    try {
+      process.env.NODE_ENV = 'production';
+      process.env.JWT_SECRET = 'a_very_secure_test_jwt_secret_123456';
+      process.env.MONGO_URI = 'mongodb://127.0.0.1:27017/stayscape_test';
+      process.env.CLIENT_URL = 'https://stayscape.vercel.app';
+      delete process.env.VERCEL;
+      delete process.env.CLOUDINARY_CLOUD_NAME;
+      delete process.env.CLOUDINARY_API_KEY;
+      delete process.env.CLOUDINARY_API_SECRET;
+
+      assert.doesNotThrow(() => validateEnv());
+
+      process.env.VERCEL = '1';
+      assert.throws(
+        () => validateEnv(),
+        /CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET/
+      );
+
+      process.env.CLOUDINARY_CLOUD_NAME = 'demo-cloud';
+      process.env.CLOUDINARY_API_KEY = 'demo-key';
+      process.env.CLOUDINARY_API_SECRET = 'demo-secret';
+      assert.doesNotThrow(() => validateEnv());
+    } finally {
+      for (const key of keys) {
+        if (prev[key] === undefined) delete process.env[key];
+        else process.env[key] = prev[key];
+      }
+    }
+  });
 });

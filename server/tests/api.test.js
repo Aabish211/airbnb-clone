@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import { after, before, describe, it } from 'node:test';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import request from 'supertest';
+import vercelHandler from '../api/index.js';
 import { createApp } from '../src/app.js';
 import { Booking } from '../src/models/Booking.js';
 import { User } from '../src/models/User.js';
@@ -881,8 +883,8 @@ describe('StayScape API Integration Tests', () => {
       assert.equal(badMimeRes.body.success, false);
       assert.match(badMimeRes.body.message, /JPEG, PNG, WebP, and AVIF/i);
 
-      // 4. File exceeding 5 MB -> 400
-      const oversizedBuffer = Buffer.alloc(5 * 1024 * 1024 + 1, 0);
+      // 4. File exceeding 4 MB -> 400
+      const oversizedBuffer = Buffer.alloc(4 * 1024 * 1024 + 1, 0);
       const bigFileRes = await request(app)
         .post('/api/uploads/images')
         .set('Authorization', `Bearer ${hostToken}`)
@@ -893,7 +895,97 @@ describe('StayScape API Integration Tests', () => {
       trackFiles(bigFileRes);
       assert.equal(bigFileRes.status, 400);
       assert.equal(bigFileRes.body.success, false);
-      assert.match(bigFileRes.body.message, /5MB size limit/i);
+      assert.match(bigFileRes.body.message, /4MB size limit/i);
+
+      // 4b. Combined multi-file request exceeding 4.4 MB request-body cap -> 400
+      const twoPointFiveMb = Buffer.alloc(Math.floor(2.5 * 1024 * 1024), 0);
+      const combinedTooLargeRes = await request(app)
+        .post('/api/uploads/images')
+        .set('Authorization', `Bearer ${hostToken}`)
+        .attach('images', twoPointFiveMb, {
+          filename: 'part1.png',
+          contentType: 'image/png',
+        })
+        .attach('images', twoPointFiveMb, {
+          filename: 'part2.png',
+          contentType: 'image/png',
+        });
+      trackFiles(combinedTooLargeRes);
+      assert.equal(combinedTooLargeRes.status, 400);
+      assert.equal(combinedTooLargeRes.body.success, false);
+      assert.match(combinedTooLargeRes.body.message, /4MB/i);
+
+      // 4c. Chunked multipart request WITHOUT Content-Length exceeding 4.4 MB -> 400 mid-stream
+      const chunkedServer = http.createServer(app);
+      await new Promise((resolve) => chunkedServer.listen(0, '127.0.0.1', resolve));
+      try {
+        const { port } = chunkedServer.address();
+        const boundary = '----StayScapeChunkedBoundary';
+        const chunkedRes = await new Promise((resolve, reject) => {
+          const req = http.request(
+            {
+              hostname: '127.0.0.1',
+              port,
+              path: '/api/uploads/images',
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${hostToken}`,
+                'Content-Type': `multipart/form-data; boundary=${boundary}`,
+                'Transfer-Encoding': 'chunked',
+              },
+            },
+            (res) => {
+              const chunks = [];
+              res.on('data', (c) => chunks.push(c));
+              res.on('end', () => {
+                resolve({
+                  status: res.statusCode,
+                  body: JSON.parse(Buffer.concat(chunks).toString('utf8')),
+                });
+              });
+            }
+          );
+          req.on('error', reject);
+          const partHeader = (name) =>
+            `--${boundary}\r\nContent-Disposition: form-data; name="images"; filename="${name}"\r\nContent-Type: image/png\r\n\r\n`;
+          req.write(partHeader('chunk1.png'));
+          req.write(twoPointFiveMb);
+          req.write('\r\n');
+          req.write(partHeader('chunk2.png'));
+          req.write(twoPointFiveMb);
+          req.end(`\r\n--${boundary}--\r\n`);
+        });
+        assert.equal(chunkedRes.status, 400);
+        assert.equal(chunkedRes.body.success, false);
+        assert.match(chunkedRes.body.message, /4MB/i);
+      } finally {
+        await new Promise((resolve) => chunkedServer.close(resolve));
+      }
+
+      // 4d. Oversized non-file multipart field -> 400
+      const oversizedFieldRes = await request(app)
+        .post('/api/uploads/images')
+        .set('Authorization', `Bearer ${hostToken}`)
+        .field('notes', 'x'.repeat(70 * 1024))
+        .attach('images', png1x1, { filename: 'ok.png', contentType: 'image/png' });
+      trackFiles(oversizedFieldRes);
+      assert.equal(oversizedFieldRes.status, 400);
+      assert.equal(oversizedFieldRes.body.success, false);
+
+      // 4e. Sequential single-image uploads -> 201 each with distinct files
+      const seq1 = await request(app)
+        .post('/api/uploads/images?scope=listings')
+        .set('Authorization', `Bearer ${hostToken}`)
+        .attach('images', png1x1, { filename: 'seq1.png', contentType: 'image/png' });
+      trackFiles(seq1);
+      const seq2 = await request(app)
+        .post('/api/uploads/images?scope=listings')
+        .set('Authorization', `Bearer ${hostToken}`)
+        .attach('images', png1x1, { filename: 'seq2.jpg', contentType: 'image/jpeg' });
+      trackFiles(seq2);
+      assert.equal(seq1.status, 201);
+      assert.equal(seq2.status, 201);
+      assert.notEqual(seq1.body.images[0].publicId, seq2.body.images[0].publicId);
 
       // 5. More than 8 files -> 400
       let tooManyReq = request(app)
@@ -951,6 +1043,40 @@ describe('StayScape API Integration Tests', () => {
     }
   });
 
+  it('Uploads (Vercel): skips /uploads static route and rejects local fallback cleanly when Cloudinary is unavailable', async () => {
+    const png1x1 = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64'
+    );
+    const prevVercel = process.env.VERCEL;
+    const uploadsDir = path.resolve(__dirname, '../uploads');
+    const beforeFiles = new Set(await fs.readdir(uploadsDir));
+
+    try {
+      process.env.VERCEL = '1';
+      const vercelApp = createApp();
+
+      const uploadRes = await request(vercelApp)
+        .post('/api/uploads/images')
+        .set('Authorization', `Bearer ${hostToken}`)
+        .attach('images', png1x1, { filename: 'test.png', contentType: 'image/png' });
+
+      assert.equal(uploadRes.status, 503);
+      assert.equal(uploadRes.body.success, false);
+      assert.match(uploadRes.body.message, /Image upload service is unavailable/i);
+      assert.doesNotMatch(uploadRes.body.message, /uploads|cloudinary_|\/|\\/i);
+
+      const staticRes = await request(vercelApp).get('/uploads/nonexistent.png');
+      assert.equal(staticRes.status, 404);
+
+      const afterFiles = await fs.readdir(uploadsDir);
+      assert.deepEqual(afterFiles.filter((f) => !beforeFiles.has(f)), []);
+    } finally {
+      if (prevVercel === undefined) delete process.env.VERCEL;
+      else process.env.VERCEL = prevVercel;
+    }
+  });
+
   it('Seed & Meta: populates 10 listings and returns popular destinations', async () => {
     const seeded = await seedDatabase({ clearExisting: true });
     assert.equal(seeded.listingsCount, 10);
@@ -964,5 +1090,170 @@ describe('StayScape API Integration Tests', () => {
       password: 'Password123!',
     });
     assert.equal(demoLogin.status, 200);
+  });
+
+  it('Vercel Serverless Handler: preserves /api paths, reuses cached app/DB, and does not bind a port', async () => {
+    const handlerSource = await fs.readFile(
+      path.resolve(__dirname, '../api/index.js'),
+      'utf8'
+    );
+    assert.doesNotMatch(handlerSource, /\.listen\s*\(/);
+
+    const vercelConfigRaw = await fs.readFile(
+      path.resolve(__dirname, '../vercel.json'),
+      'utf8'
+    );
+    const vercelConfig = JSON.parse(vercelConfigRaw);
+    assert.deepEqual(vercelConfig.rewrites, [
+      { source: '/(.*)', destination: '/api/index.js' },
+    ]);
+
+    const healthRes = await request(vercelHandler).get('/api/health');
+    assert.equal(healthRes.status, 200);
+    assert.equal(healthRes.body.success, true);
+    assert.equal(healthRes.body.database, 'connected');
+
+    const listingsRes = await request(vercelHandler).get('/api/listings');
+    assert.equal(listingsRes.status, 200);
+    assert.ok(Array.isArray(listingsRes.body.listings));
+
+    const protectedRes = await request(vercelHandler).get('/api/auth/me');
+    assert.equal(protectedRes.status, 401);
+
+    const bookingsRes = await request(vercelHandler).get('/api/bookings/my-bookings');
+    assert.equal(bookingsRes.status, 401);
+
+    const notFoundRes = await request(vercelHandler).get('/api/nonexistent-route');
+    assert.equal(notFoundRes.status, 404);
+    assert.equal(notFoundRes.body.success, false);
+  });
+
+  it('Rate Limiting: excludes /api/health, enforces strict endpoint limits, and retains global /api limiter', async () => {
+    // 1. /api/health is excluded from the global /api limiter while unrelated /api routes consume it
+    const globalTestApp = createApp({ rateLimits: { apiMax: 2 } });
+
+    const health1 = await request(globalTestApp).get('/api/health');
+    const health2 = await request(globalTestApp).get('/api/health');
+    const health3 = await request(globalTestApp).get('/api/health');
+    assert.equal(health1.status, 200);
+    assert.equal(health2.status, 200);
+    assert.equal(health3.status, 200);
+    assert.equal(health1.headers['ratelimit-limit'], undefined);
+
+    const listing1 = await request(globalTestApp).get('/api/listings/meta');
+    assert.equal(listing1.status, 200);
+    assert.equal(listing1.headers['ratelimit-limit'], '2');
+    assert.equal(listing1.headers['ratelimit-remaining'], '1');
+
+    // Health checks still do not consume remaining global quota
+    const health4 = await request(globalTestApp).get('/api/health');
+    assert.equal(health4.status, 200);
+
+    const listing2 = await request(globalTestApp).get('/api/listings/meta');
+    assert.equal(listing2.status, 200);
+    assert.equal(listing2.headers['ratelimit-remaining'], '0');
+
+    const listingBlocked = await request(globalTestApp).get('/api/listings/meta');
+    assert.equal(listingBlocked.status, 429);
+    assert.equal(listingBlocked.body.success, false);
+    assert.match(listingBlocked.body.message, /too many requests/i);
+
+    // Exhausted global limiter still leaves /api/health accessible
+    const healthAfterBlock = await request(globalTestApp).get('/api/health');
+    assert.equal(healthAfterBlock.status, 200);
+
+    // 2. Strict default limits on sensitive routes + unrelated routes unaffected
+    const seededHostLogin = await request(app).post('/api/auth/login').send({
+      email: 'host@stayscape.dev',
+      password: 'Password123!',
+    });
+    assert.equal(seededHostLogin.status, 200);
+    const activeHostToken = seededHostLogin.body.token;
+
+    const strictApp = createApp();
+
+    // Login limiter (default 15 / 15m)
+    for (let i = 0; i < 15; i += 1) {
+      const res = await request(strictApp).post('/api/auth/login').send({
+        email: 'nonexistent@example.com',
+        password: 'wrong',
+      });
+      assert.equal(res.status, 401);
+      assert.equal(res.headers['ratelimit-limit'], '15');
+    }
+    const loginBlocked = await request(strictApp).post('/api/auth/login').send({
+      email: 'nonexistent@example.com',
+      password: 'wrong',
+    });
+    assert.equal(loginBlocked.status, 429);
+    assert.equal(loginBlocked.body.success, false);
+    assert.equal(loginBlocked.headers['x-ratelimit-limit'], undefined);
+    assert.match(loginBlocked.body.message, /login/i);
+
+    // Unrelated route retains global quota even after login hits 429
+    const metaStillOk = await request(strictApp).get('/api/listings/meta');
+    assert.equal(metaStillOk.status, 200);
+
+    // Register limiter (default 10 / 15m)
+    for (let i = 0; i < 10; i += 1) {
+      const res = await request(strictApp).post('/api/auth/register').send({
+        name: 'Bad',
+        email: 'guest@stayscape.dev',
+      });
+      assert.equal(res.status, 400);
+      assert.equal(res.headers['ratelimit-limit'], '10');
+    }
+    const registerBlocked = await request(strictApp).post('/api/auth/register').send({
+      name: 'Bad',
+      email: 'guest@stayscape.dev',
+    });
+    assert.equal(registerBlocked.status, 429);
+    assert.equal(registerBlocked.body.success, false);
+    assert.match(registerBlocked.body.message, /registration/i);
+
+    // Payment limiter (default 20 / 15m)
+    for (let i = 0; i < 20; i += 1) {
+      const res = await request(strictApp).post('/api/payments/mock').send({});
+      assert.equal(res.status, 401);
+      assert.equal(res.headers['ratelimit-limit'], '20');
+    }
+    const paymentBlocked = await request(strictApp).post('/api/payments/mock').send({});
+    assert.equal(paymentBlocked.status, 429);
+    assert.equal(paymentBlocked.body.success, false);
+    assert.match(paymentBlocked.body.message, /payment/i);
+
+    // Upload limiter (default 60 / 15m; sequential valid uploads succeed comfortably)
+    const png1x1 = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64'
+    );
+    const createdFiles = [];
+    try {
+      for (let i = 0; i < 8; i += 1) {
+        const upRes = await request(strictApp)
+          .post('/api/uploads/images')
+          .set('Authorization', `Bearer ${activeHostToken}`)
+          .attach('images', png1x1, { filename: `batch-${i}.png`, contentType: 'image/png' });
+        assert.equal(upRes.status, 201);
+        assert.equal(upRes.headers['ratelimit-limit'], '60');
+        for (const img of upRes.body?.images || []) {
+          if (img?.publicId) createdFiles.push(img.publicId);
+        }
+      }
+      for (let i = 8; i < 60; i += 1) {
+        const res = await request(strictApp).post('/api/uploads/images');
+        assert.equal(res.status, 401);
+      }
+      const uploadBlocked = await request(strictApp).post('/api/uploads/images');
+      assert.equal(uploadBlocked.status, 429);
+      assert.equal(uploadBlocked.body.success, false);
+      assert.match(uploadBlocked.body.message, /upload/i);
+    } finally {
+      await Promise.all(
+        createdFiles.map((filename) =>
+          fs.unlink(path.resolve(__dirname, '../uploads', filename)).catch(() => {})
+        )
+      );
+    }
   });
 });

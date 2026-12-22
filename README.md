@@ -1,7 +1,7 @@
 # StayScape — Full-Stack Airbnb Clone
 
 **Student:** AABISH (SapphireIQ Internship) | **Domain:** Full Stack
-**Live link:** Pending deployment — Vercel (`client/vercel.json`) and Render (`render.yaml`) configurations included; tested locally
+**Live link:** Pending deployment — dual-Vercel frontend/backend (`client/vercel.json`, `server/vercel.json`, `server/api/index.js`) and alternative Render (`render.yaml`) configurations included; tested locally
 
 ## 1. Overview
 StayScape is a full-stack accommodation booking platform where travelers can search, filter, inspect on an interactive map, book stays with real-time conflict protection, complete a simulated demo checkout, and publish photo-backed reviews. Property hosts can manage listings, upload photos, approve booking requests, and monitor revenue from a dedicated Host Studio.
@@ -13,7 +13,7 @@ StayScape is a full-stack accommodation booking platform where travelers can sea
 
 ## 3. Features
 - [x] JWT authentication & role-based access control (`guest`, `host`, `admin`) with `bcryptjs` password hashing and persistent sessions
-- [x] Full listing CRUD for hosts (`Host Studio`) with multi-image upload (Cloudinary when configured, local `/uploads` fallback otherwise)
+- [x] Full listing CRUD for hosts (`Host Studio`) with sequential image upload (`<= 4 MB` per image, Cloudinary mandatory on Vercel; local `/uploads` fallback in local dev)
 - [x] Destination search, category filter bar, price range, guest count, amenities, sorting, pagination, and popular destinations aggregation
 - [x] Interactive Leaflet map with CARTO Voyager basemap tiles, price-pill markers, popups, and approximate neighborhood circle
 - [x] Conflict-free booking engine with UTC date normalization, overlapping reservation checks, and atomic per-listing concurrency lock
@@ -60,7 +60,7 @@ npm ci
 ### 2. Configure MongoDB Atlas (Persistent Database)
 1. Sign in to [MongoDB Atlas](https://www.mongodb.com/cloud/atlas) and create a free **M0** cluster.
 2. Under **Database Access**, create a database user with **Read and write to any database** permissions and save the username and password.
-3. Under **Network Access**, add your current IP address (or `0.0.0.0/0` for Render deployment).
+3. Under **Network Access**, add your current IP address (or `0.0.0.0/0` for Vercel serverless / cloud deployment).
 4. Click **Connect → Drivers** and copy your SRV connection string, specifying the `/stayscape` database name:
    ```text
    mongodb+srv://<username>:<password>@<cluster-url>/stayscape?retryWrites=true&w=majority&appName=StayScape
@@ -99,7 +99,7 @@ cd client
 npm run dev
 ```
 
-*(Note for Render deployment: Free Render web services sleep when idle; please allow 30–60 seconds for the first API response on a cold start.)*
+*(Note: Local development runs a persistent Express server and supports `USE_MEMORY_DB=true`; production deployments on Vercel require MongoDB Atlas and Cloudinary.)*
 
 ## 6. Environment variables
 
@@ -113,42 +113,58 @@ npm run dev
 | `JWT_SECRET` | Secret key used to sign and verify JWT tokens (required in production) |
 | `JWT_EXPIRES_IN` | Token expiration duration (e.g. `7d`) |
 | `CLIENT_URL` | Allowed frontend origin(s) for CORS, comma-separated (required in production; wildcard `*` and localhost-only origins are blocked) |
-| `CLOUDINARY_CLOUD_NAME` | Optional Cloudinary cloud name for image uploads |
-| `CLOUDINARY_API_KEY` | Optional Cloudinary API key |
-| `CLOUDINARY_API_SECRET` | Optional Cloudinary API secret |
+| `CLOUDINARY_CLOUD_NAME` | Cloudinary cloud name for image uploads (**mandatory on Vercel**; optional in local dev) |
+| `CLOUDINARY_API_KEY` | Cloudinary API key (**mandatory on Vercel**; optional in local dev) |
+| `CLOUDINARY_API_SECRET` | Cloudinary API secret (**mandatory on Vercel**; optional in local dev) |
 
 ### Client (`client/.env.example`)
 | Name | What it is |
 | --- | --- |
 | `VITE_API_URL` | Base URL of the Express API ending in `/api` (required for production builds; defaults to `/api` Vite proxy in local dev) |
-| `VITE_CARTO_API_KEY` | Public browser CARTO Basemaps API key for Leaflet Voyager raster tiles |
+| `VITE_CARTO_API_KEY` | Optional public browser CARTO Basemaps API key for Leaflet Voyager raster tiles (fallback warning shown if omitted) |
 
-## 7. Deployment (Render & Vercel)
+## 7. Deployment (Dual-Vercel Architecture)
 
-### Backend on Render (`render.yaml`)
+StayScape deploys as **two separate Vercel projects** from the same GitHub repository (`server/` for the Express serverless API and `client/` for the React + Vite frontend), backed by **MongoDB Atlas** and **Cloudinary**.
+
+### 1. Backend on Vercel (`server/vercel.json` & `server/api/index.js`)
 - **Root Directory:** `server`
-- **Build Command:** `npm ci`
-- **Start Command:** `npm start`
-- **Health Check Path:** `/api/health`
-- **Required Environment Variables:**
-  - `NODE_ENV=production`
-  - `JWT_SECRET` (random string of at least 16 characters; auto-generated when using `render.yaml` `generateValue: true`)
-  - `MONGO_URI` (MongoDB Atlas SRV URI with Network Access enabled for Render)
-  - `CLIENT_URL` (exact deployed Vercel origin, e.g. `https://your-app.vercel.app`)
-- **Optional Cloudinary Variables:** `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`. When set, uploaded images persist in Cloudinary; if omitted, StayScape falls back to local `server/uploads/` disk storage, which is ephemeral on Render across restarts and redeploys.
-- **Configured Defaults in `render.yaml`:** `PORT=10000`, `JWT_EXPIRES_IN=7d`.
+- **Framework Preset:** Other / Node.js (`"type": "module"`, Node.js `>= 20.19.0`)
+- **Install / Build:** Default `npm ci` (no custom build step required)
+- **Serverless Entry Point:** [`server/api/index.js`](server/api/index.js) validates production/Vercel env vars, reuses a cached `globalThis` Mongoose connection across warm invocations, and delegates to the cached Express `createApp()` instance without calling `app.listen()`.
+- **Routing (`server/vercel.json`):** Rewrites `/(.*)` to `/api/index.js`, preserving every `/api/*` endpoint path (`/api/health`, `/api/auth/*`, `/api/listings/*`, `/api/bookings/*`, `/api/payments/*`, `/api/reviews/*`, `/api/uploads/*`).
+- **Required Backend Environment Variable Names:**
+  - `NODE_ENV` (`production`)
+  - `MONGO_URI` (MongoDB Atlas SRV connection string; Network Access must allow Vercel egress such as `0.0.0.0/0`)
+  - `JWT_SECRET` (random secret of at least 16 characters; 32+ recommended)
+  - `JWT_EXPIRES_IN` (optional, defaults to `7d`)
+  - `CLIENT_URL` (exact `https://` origin of the deployed Vercel frontend, no trailing slash; comma-separated if supporting multiple origins — wildcard `*` and localhost-only values are rejected in production)
+  - `CLOUDINARY_CLOUD_NAME` (**mandatory on Vercel**)
+  - `CLOUDINARY_API_KEY` (**mandatory on Vercel**)
+  - `CLOUDINARY_API_SECRET` (**mandatory on Vercel**)
+- **Image Upload Limits & Behavior on Vercel:** Local disk fallback (`/uploads`) is disabled when `VERCEL=1` because serverless deployment bundles are read-only; if Cloudinary credentials are missing, `POST /api/uploads/images` fails safely with HTTP `503`. To stay within Vercel's `4.5 MB` serverless request-body limit, the backend enforces `4 MB` per image and `4.4 MB` (`4,400,000` bytes) total per request (across both `Content-Length` and chunked multipart streams), while the frontend uploads selected photos sequentially (one image per HTTP request, retaining partial successes if a later image fails).
 
-### Frontend on Vercel (`client/vercel.json`)
+### 2. Frontend on Vercel (`client/vercel.json`)
 - **Root Directory:** `client`
+- **Framework Preset:** Vite (Node.js `>= 20.0.0`)
 - **Build Command:** `npm run build`
 - **Output Directory:** `dist`
-- **Required Environment Variables:**
-  - `VITE_API_URL` pointing to your deployed Render API base URL ending in `/api` (e.g. `https://stayscape-airbnb-api.onrender.com/api`). Production builds (`npm run build`) require `VITE_API_URL` and fail cleanly if it is missing.
-  - `VITE_CARTO_API_KEY` for Leaflet CARTO Voyager basemap tiles (restrict this public browser key by HTTP referrer/domain in CARTO).
-- **SPA Routing & Security Headers:** `client/vercel.json` excludes `/api` paths from the React Router SPA fallback rewrite and configures `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, and `X-Frame-Options: DENY`.
+- **Frontend Environment Variables:**
+  - `VITE_API_URL` (**required**): Deployed Vercel backend URL **ending in `/api`** (e.g., `https://<backend-project>.vercel.app/api`). Production builds fail intentionally if `VITE_API_URL` is missing.
+  - `VITE_CARTO_API_KEY` (**optional**): Public browser CARTO basemap key for Leaflet Voyager tiles (restrict by HTTP referrer/domain in CARTO when configured; if omitted, maps remain functional and display a non-blocking basemap warning banner).
+- **SPA Routing & Security Headers:** `client/vercel.json` excludes `/api` paths from the React Router SPA fallback rewrite and applies `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, and `X-Frame-Options: DENY`.
 
-### Pairing `CLIENT_URL` (Render) with the Vercel Origin
-`CLIENT_URL` on Render must include the exact `https://` origin of your deployed Vercel frontend (no trailing slash, e.g. `https://stayscape.vercel.app`; comma-separate multiple origins if needed). Backend CORS checks incoming `Origin` headers against `CLIENT_URL` and rejects unmatched origins with HTTP `403`, while production startup validation rejects missing `CLIENT_URL`, wildcard `*`, and localhost-only values.
+### 3. Post-Deployment Health Check & Smoke Tests
+1. **Update `CLIENT_URL` on Backend:** Once the frontend Vercel URL is assigned, set `CLIENT_URL` on the backend Vercel project to that exact `https://` origin and redeploy the backend.
+2. **Backend Health Check:** Request `GET https://<backend-project>.vercel.app/api/health` and confirm HTTP `200` with `"status": "healthy"` and `"database": "connected"`.
+3. **Live Smoke Tests:**
+   - Open `/explore` and verify listings load from Atlas without browser CORS errors.
+   - Register/log in as a demo or newly registered user and verify `/bookings` / dashboard session persistence.
+   - Create/test a booking + simulated checkout flow.
+   - Upload an image (`<= 4 MB`) in Host Studio or a review and confirm a `https://res.cloudinary.com/...` image URL is returned and renders.
+
+### Alternative Backend Hosting: Render (`render.yaml`)
+Render configuration remains included in [`render.yaml`](render.yaml) as an alternative long-lived Node host (`rootDir: server`, `buildCommand: npm ci`, `startCommand: npm start`, `healthCheckPath: /api/health`, `PORT=10000`, `JWT_EXPIRES_IN=7d`). When deploying to Render instead of Vercel, configure `MONGO_URI` and `CLIENT_URL` (`JWT_SECRET` uses `generateValue: true`), and optionally configure `CLOUDINARY_*` (otherwise Render falls back to ephemeral local `server/uploads/` disk storage). Note: free Render tiers sleep when idle (~30–60s cold start).
 
 ## 8. API reference
 Full Postman collection: [`server/postman_collection.json`](server/postman_collection.json)
@@ -188,7 +204,7 @@ Full Postman collection: [`server/postman_collection.json`](server/postman_colle
 | `POST` | `/api/reviews` | Yes | Submit a 1–5 star review with optional image URLs |
 | `PUT` | `/api/reviews/:id` | Owner/Admin | Edit rating, comment, or attached images |
 | `DELETE` | `/api/reviews/:id` | Owner/Admin | Delete a review and recalculate listing rating |
-| `POST` | `/api/uploads/images` | Yes | Upload up to 8 images (Cloudinary or local fallback) |
+| `POST` | `/api/uploads/images` | Yes | Upload images sequentially (`<= 4 MB` each; Cloudinary mandatory on Vercel, local fallback in local dev) |
 
 ## 9. Tests
 ```bash
@@ -208,5 +224,6 @@ npm run build
 ## 10. Known limitations
 - **Simulated Payments Only:** Checkout (`POST /api/payments/mock` and `/checkout/:bookingId`) is strictly a demo/simulation and does not integrate Stripe, Razorpay, or real banking APIs.
 - **Basemap API Key:** Leaflet CARTO Voyager tiles require a valid `VITE_CARTO_API_KEY` in `client/.env` to render without CARTO watermarks.
-- **Image Storage Fallback:** If Cloudinary credentials are omitted, uploaded listing and review images are stored on local disk under `server/uploads/` (ephemeral on free-tier cloud hosts unless Cloudinary is configured).
-- **Deployment & Browser QA Pending:** Vercel and Render live deployments as well as formal 375px/768px responsive QA across all routes still need to be completed before final portal submission.
+- **Image Storage Fallback & Upload Limits:** Image uploads enforce `4 MB` per file (`4.4 MB` per-request streaming cap) for Vercel compatibility. On Vercel (`VERCEL=1`), Cloudinary is mandatory and local `/uploads` disk fallback is disabled; outside Vercel, omitted Cloudinary credentials fall back to local disk under `server/uploads/`.
+- **Per-Instance Rate Limiting:** Built-in API rate limiters (`express-rate-limit`) exclude `/api/health` and apply stricter thresholds on `login` (`15`), `register` (`10`), `uploads` (`60`), and `payments/mock` (`20`), but use the default in-memory `MemoryStore`, which tracks counters per Node process and is not shared across separate Vercel serverless instances or preserved across cold starts; a shared external store (e.g., Redis/Upstash) is required for strict distributed enforcement in production.
+- **Deployment Pending:** Dual-Vercel deployment configuration is verified locally; live Vercel deployment and post-deploy live smoke tests are the remaining portal steps.

@@ -3,6 +3,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { cloudinary, isCloudinaryConfigured } from '../config/cloudinary.js';
+import { MAX_IMAGE_FILE_SIZE_BYTES } from '../middleware/uploadMiddleware.js';
 import { ApiError } from '../utils/ApiError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 
@@ -18,6 +19,8 @@ const MIME_TO_EXT = {
   'image/avif': '.avif',
 };
 
+const isVercelRuntime = () => process.env.VERCEL === '1';
+
 const uploadToCloudinary = (fileBuffer, folder = 'stayscape/listings') =>
   new Promise((resolve, reject) => {
     const stream = cloudinary.uploader.upload_stream(
@@ -29,7 +32,14 @@ const uploadToCloudinary = (fileBuffer, folder = 'stayscape/listings') =>
         ],
       },
       (error, result) => {
-        if (error) return reject(error);
+        if (error) {
+          return reject(
+            new ApiError(
+              502,
+              'Image upload failed with the cloud media provider. Please try again.'
+            )
+          );
+        }
         return resolve({
           url: result.secure_url,
           publicId: result.public_id,
@@ -40,6 +50,12 @@ const uploadToCloudinary = (fileBuffer, folder = 'stayscape/listings') =>
   });
 
 const saveLocally = async (file, req) => {
+  if (isVercelRuntime()) {
+    throw new ApiError(
+      503,
+      'Image upload service is unavailable. Cloud image storage is not configured.'
+    );
+  }
   await fs.mkdir(UPLOADS_DIR, { recursive: true });
   const ext = MIME_TO_EXT[file.mimetype] || '.jpg';
   const safeName = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}${ext}`;
@@ -59,7 +75,22 @@ export const uploadImages = asyncHandler(async (req, res) => {
     throw new ApiError(400, 'Please select at least one image file to upload.');
   }
 
+  const totalBytes = files.reduce((sum, file) => sum + (file.size || 0), 0);
+  if (totalBytes > MAX_IMAGE_FILE_SIZE_BYTES) {
+    throw new ApiError(
+      400,
+      'Total upload size exceeds the 4MB per-request limit. Please upload images one at a time.'
+    );
+  }
+
   const useCloudinary = isCloudinaryConfigured();
+  if (isVercelRuntime() && !useCloudinary) {
+    throw new ApiError(
+      503,
+      'Image upload service is unavailable. Cloud image storage is not configured.'
+    );
+  }
+
   const folder =
     req.query?.scope === 'reviews' ? 'stayscape/reviews' : 'stayscape/listings';
 
